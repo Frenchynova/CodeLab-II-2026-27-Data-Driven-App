@@ -1,4 +1,4 @@
-"""GlobeQuest | Stage 4: navigate between search and country facts."""
+"""GlobeQuest | Stage 5: search for countries and compare their facts."""
 
 # REST Countries, Countries API documentation: https://restcountries.com/docs/countries
 import json
@@ -22,7 +22,7 @@ examples = {
     "france": ("fr", "Paris", 68_720_337, "Euro (EUR)", "French"),
     "brazil": ("br", "Brasília", 212_812_405, "Brazilian real (BRL)", "Portuguese"),
 }
-userAgent = "GlobeQuest/0.4 (Python; educational country lookup)"
+userAgent = "GlobeQuest/0.5 (Python; educational country lookup)"
 
 
 @dataclass
@@ -132,6 +132,7 @@ class GlobeQuest:
     def __init__(self, window, worker):
         self.window = window
         self.worker = worker
+        self.firstCountry = None
         window.title("GlobeQuest - Country Facts")
         window.columnconfigure(0, weight=1)
         window.rowconfigure(1, weight=1)
@@ -152,6 +153,7 @@ class GlobeQuest:
         style.theme_use("clam")
         style.configure(".", font=("Segoe UI", 10), background="white", foreground="#16343b")
         style.configure("Title.TLabel", font=("Segoe UI", 19, "bold"))
+        style.configure("Country.TLabel", font=("Segoe UI", 14, "bold"), foreground="#07695f")
         style.configure("Section.TLabel", font=("Segoe UI", 11, "bold"))
         style.configure("Note.TLabel", foreground="#50666e")
         style.configure("Error.TLabel", foreground="#a32a2a")
@@ -177,14 +179,16 @@ class GlobeQuest:
     def buildSearch(self):
         page = self.searchPage
         page.columnconfigure(0, weight=1, minsize=380)
-        ttk.Label(page, text="Find a country", style="Title.TLabel").grid(
-            row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
+        self.searchTitle = ttk.Label(page, text="Find a country", style="Title.TLabel",
+                                     wraplength=365)
+        self.searchTitle.grid(row=0, column=0, sticky="w", pady=(0, 12))
+        self.cancelButton = ttk.Button(page, text="Cancel", command=self.backToSearch)
         self.countryEntry = ttk.Entry(page, font=("Segoe UI", 12))
         self.countryEntry.grid(row=1, column=0, sticky="ew", padx=(0, 10))
         self.searchButton = ttk.Button(page, text="Search", style="Primary.TButton",
                                        command=self.search)
         self.searchButton.grid(row=1, column=1, sticky="nsew")
-        self.hint = "Type the full country name and press Enter."
+        self.hint = "Enter a full country name. Choose Compare on the results page."
         self.status = ttk.Label(page, text=self.hint, style="Note.TLabel", wraplength=460)
         self.status.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 20))
 
@@ -233,14 +237,21 @@ class GlobeQuest:
         if example:
             self.countryEntry.delete(0, "end")
             self.countryEntry.insert(0, example)
+        name = self.countryEntry.get().strip()
+        if self.firstCountry and name.casefold() == self.firstCountry.name.casefold():
+            self.status.configure(text="Choose a different country to compare.", style="Error.TLabel")
+            self.countryEntry.focus_set()
+            self.countryEntry.selection_range(0, "end")
+            return
         key = "" if example else self.keyEntry.get()
         self.setBusy(True)
         self.status.configure(text="Searching…", style="Note.TLabel")
-        task = self.worker.submit(findCountry, self.countryEntry.get(), key)
+        task = self.worker.submit(findCountry, name, key)
         self.checkSearch(task)
 
     def setBusy(self, busy):
-        controls = [self.countryEntry, self.keyEntry, self.searchButton, self.demoButton]
+        controls = [self.countryEntry, self.keyEntry, self.searchButton, self.demoButton,
+                    self.cancelButton]
         for widget in controls + self.exampleButtons:
             widget.state(["disabled" if busy else "!disabled"])
 
@@ -259,15 +270,58 @@ class GlobeQuest:
         if isinstance(result, str):
             self.status.configure(text=result, style="Error.TLabel")
             self.countryEntry.focus_set()
+        elif self.firstCountry:
+            self.showFacts(self.firstCountry, result)
+            self.resetSearch()
         else:
             self.showFacts(result)
 
-    def showFacts(self, country):
+    def chooseSecond(self, country):
+        # Keep the previous screen available if the user cancels the second search.
+        self.firstCountry = country
+        self.savedQuery = self.countryEntry.get()
+        self.factsPage.grid_remove()
+        self.searchPage.grid()
+        self.searchTitle.configure(text=f"Compare with {country.name}")
+        self.searchButton.configure(text="Compare")
+        self.cancelButton.grid(row=0, column=1, sticky="ew", pady=(0, 12))
+        self.status.configure(text="Enter a second country or choose an example.", style="Note.TLabel")
+        self.countryEntry.delete(0, "end")
+        self.countryEntry.focus_set()
+
+    def resetSearch(self):
+        self.firstCountry = None
+        self.searchTitle.configure(text="Find a country")
+        self.searchButton.configure(text="Search")
+        self.cancelButton.grid_remove()
+        self.status.configure(text=self.hint, style="Note.TLabel")
+
+    def showFacts(self, country, second=None):
         page = self.factsPage
         for widget in page.winfo_children():
             widget.destroy()
         page.columnconfigure(0, minsize=140)
         page.columnconfigure(1, weight=1)
+        if second:
+            self.drawComparison(country, second)
+        else:
+            self.drawCountry(country)
+
+        footerRow = page.grid_size()[1]
+        self.back = ttk.Button(page, text="Back to search", command=self.backToSearch)
+        self.back.grid(row=footerRow, column=0, sticky="w", padx=(0, 16), pady=(20, 0))
+        ttk.Label(page, text="or press Esc", style="Note.TLabel").grid(
+            row=footerRow, column=1, sticky="w", pady=(20, 0))
+        action = "Change second country" if second else "Compare"
+        ttk.Button(page, text=action, style="Primary.TButton",
+                   command=lambda: self.chooseSecond(country)).grid(
+            row=footerRow, column=2, sticky="e", pady=(20, 0))
+        self.searchPage.grid_remove()
+        page.grid(row=1, column=0, sticky="nsew")
+        self.back.focus_set()
+
+    def drawCountry(self, country):
+        page = self.factsPage
         ttk.Label(page, text=country.name, style="Title.TLabel", wraplength=350).grid(
             row=0, column=0, columnspan=2, sticky="w")
         ttk.Label(page, text=country.source, style="Note.TLabel").grid(
@@ -284,17 +338,43 @@ class GlobeQuest:
             ttk.Label(page, text=value, style="Section.TLabel", wraplength=310).grid(
                 row=row + 1, column=1, columnspan=2, sticky="w")
 
-        back = ttk.Button(page, text="Back to search", style="Primary.TButton",
-                          command=self.backToSearch)
-        footerRow = 2 + 2 * len(country.facts)
-        back.grid(row=footerRow, column=0, sticky="sw", padx=(0, 16), pady=(28, 0))
-        ttk.Label(page, text="or press Esc", style="Note.TLabel").grid(
-            row=footerRow, column=1, sticky="w", pady=(28, 0))
-        self.searchPage.grid_remove()
-        page.grid(row=1, column=0, sticky="nsew")
-        back.focus_set()
+    def drawComparison(self, first, second):
+        table = ttk.Frame(self.factsPage)
+        table.grid(row=0, column=0, columnspan=3, sticky="ew")
+        ttk.Label(table, text="Country comparison", style="Title.TLabel").grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
+
+        # Shared grid rows keep both sides aligned even if one value wraps.
+        for column, country in enumerate((first, second)):
+            table.columnconfigure(column, weight=1, uniform="countries")
+            inset = (0, 12) if column == 0 else (12, 0)
+            heading = ttk.Label(table, text=country.name, style="Country.TLabel",
+                                compound="left", wraplength=168)
+            heading.grid(row=1, column=column, sticky="w", padx=inset)
+            self.setFlag(heading, country.flagData, 4)
+            ttk.Label(table, text=country.source, style="Note.TLabel").grid(
+                row=2, column=column, sticky="w", padx=inset)
+            for index, (label, value) in enumerate(country.facts):
+                row = 3 + index * 3
+                ttk.Separator(table).grid(row=row, column=column, sticky="ew",
+                                          padx=inset, pady=(8, 4))
+                ttk.Label(table, text=label, style="Note.TLabel").grid(
+                    row=row + 1, column=column, sticky="w", padx=inset)
+                ttk.Label(table, text=value, style="Section.TLabel", wraplength=215).grid(
+                    row=row + 2, column=column, sticky="nw", padx=inset)
 
     def backToSearch(self, event=None):
+        if self.firstCountry:
+            if self.searchButton.instate(["disabled"]):
+                return
+            # Cancel restores the previous result or comparison without another lookup.
+            self.resetSearch()
+            self.countryEntry.delete(0, "end")
+            self.countryEntry.insert(0, self.savedQuery)
+            self.searchPage.grid_remove()
+            self.factsPage.grid()
+            self.back.focus_set()
+            return
         if not self.factsPage.winfo_manager():
             return
         self.factsPage.grid_remove()
