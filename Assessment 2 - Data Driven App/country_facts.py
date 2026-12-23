@@ -1,4 +1,4 @@
-"""GlobeQuest | Stage 5: search for countries and compare their facts."""
+"""GlobeQuest | Stage 6: add and remove favourite countries."""
 
 # REST Countries, Countries API documentation: https://restcountries.com/docs/countries
 import json
@@ -22,7 +22,7 @@ examples = {
     "france": ("fr", "Paris", 68_720_337, "Euro (EUR)", "French"),
     "brazil": ("br", "Brasília", 212_812_405, "Brazilian real (BRL)", "Portuguese"),
 }
-userAgent = "GlobeQuest/0.5 (Python; educational country lookup)"
+userAgent = "GlobeQuest/0.6 (Python; educational country lookup)"
 
 
 @dataclass
@@ -133,6 +133,7 @@ class GlobeQuest:
         self.window = window
         self.worker = worker
         self.firstCountry = None
+        self.favourites = []
         window.title("GlobeQuest - Country Facts")
         window.columnconfigure(0, weight=1)
         window.rowconfigure(1, weight=1)
@@ -146,7 +147,8 @@ class GlobeQuest:
         window.bind("<Escape>", self.backToSearch)
         self.countryEntry.focus_set()
         window.update_idletasks()
-        window.minsize(window.winfo_reqwidth(), window.winfo_reqheight())
+        # Leave room for the favourite buttons on the comparison screen.
+        window.minsize(window.winfo_reqwidth(), window.winfo_reqheight() + 44)
 
     def setStyles(self):
         style = ttk.Style(self.window)
@@ -175,6 +177,27 @@ class GlobeQuest:
         globe.create_line(2, 17, 32, 17, fill="#84e2c1", width=2)
         tk.Label(bar, text="GlobeQuest", bg="#133b41", fg="white",
                  font=("Segoe UI", 16, "bold")).pack(side="left")
+        self.favouriteCount = tk.Label(bar, text="Favourites this session (0)",
+                                       bg="#133b41", fg="#b9efdb", font=("Segoe UI", 10))
+        self.favouriteCount.pack(side="right")
+
+    def favouriteText(self, name):
+        if name in self.favourites:
+            return "★ Remove from favourites"
+        return "☆ Add to favourites"
+
+    def favouriteButton(self, parent, name):
+        button = ttk.Button(parent, text=self.favouriteText(name), padding=(8, 5))
+        button.configure(command=lambda: self.toggleFavourite(name, button))
+        return button
+
+    def toggleFavourite(self, name, button):
+        if name in self.favourites:
+            self.favourites.remove(name)
+        else:
+            self.favourites.append(name)
+        button.configure(text=self.favouriteText(name))
+        self.favouriteCount.configure(text=f"Favourites this session ({len(self.favourites)})")
 
     def buildSearch(self):
         page = self.searchPage
@@ -337,6 +360,8 @@ class GlobeQuest:
                 row=row + 1, column=0, sticky="nw", padx=(0, 24))
             ttk.Label(page, text=value, style="Section.TLabel", wraplength=310).grid(
                 row=row + 1, column=1, columnspan=2, sticky="w")
+        self.favouriteButton(page, country.name).grid(
+            row=page.grid_size()[1], column=0, columnspan=3, sticky="ew", pady=(16, 0))
 
     def drawComparison(self, first, second):
         table = ttk.Frame(self.factsPage)
@@ -362,6 +387,8 @@ class GlobeQuest:
                     row=row + 1, column=column, sticky="w", padx=inset)
                 ttk.Label(table, text=value, style="Section.TLabel", wraplength=215).grid(
                     row=row + 2, column=column, sticky="nw", padx=inset)
+            self.favouriteButton(table, country.name).grid(
+                row=3 + 3 * len(country.facts), column=column, sticky="ew", padx=inset, pady=(10, 0))
 
     def backToSearch(self, event=None):
         if self.firstCountry:
